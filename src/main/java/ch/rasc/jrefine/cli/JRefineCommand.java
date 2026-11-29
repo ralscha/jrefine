@@ -75,6 +75,12 @@ public final class JRefineCommand implements Callable<Integer> {
 	@Option(names = "--list-tools", description = "List available tools and exit")
 	private boolean listTools;
 
+	@Option(names = "--list-by-java", description = "List inspections grouped by their minimum Java version")
+	private boolean listByJava;
+
+	@Option(names = "--directory-summary", description = "Summarize finding counts by source directory")
+	private boolean directorySummary;
+
 	@picocli.CommandLine.Spec
 	private picocli.CommandLine.Model.CommandSpec spec;
 
@@ -85,6 +91,17 @@ public final class JRefineCommand implements Callable<Integer> {
 
 	@Override
 	public Integer call() {
+		if (listByJava) {
+			var groups = registry.all()
+				.stream()
+				.collect(java.util.stream.Collectors.groupingBy(InspectionTool::minimumJavaVersion,
+						java.util.TreeMap::new, java.util.stream.Collectors.toList()));
+			groups.forEach((release, tools) -> {
+				this.out().printf("Java %d%n", release);
+				tools.stream().map(InspectionTool::id).sorted().forEach(id -> this.out().printf("  %s%n", id));
+			});
+			return 0;
+		}
 		if (listTools) {
 			registry.all()
 				.forEach(tool -> this.out()
@@ -101,6 +118,16 @@ public final class JRefineCommand implements Callable<Integer> {
 
 		ModernizationReport report = engine.run(input, resolved.tools(), applyFixes, resolved.options());
 		this.printReport(report);
+		if (directorySummary) {
+			var counts = new java.util.TreeMap<String, Long>();
+			for (var finding : report.findings()) {
+				var path = finding.path().toAbsolutePath().normalize().getParent();
+				String directory = path == null ? "." : this.displayPath(path);
+				counts.merge(directory.isEmpty() ? "." : directory, 1L, Long::sum);
+			}
+			this.out().println("Findings by source directory");
+			counts.forEach((directory, count) -> this.out().printf("%d  %s%n", count, directory));
+		}
 
 		if (!report.errors().isEmpty()) {
 			return 2;
